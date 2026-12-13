@@ -1,0 +1,44 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local implementation guides, planning exports and validation artifacts.
+/implementation/
+/implementaion/
+*.md
+!/README.md
+/migrations/README
+/jira-plan*.json
+/validation/
+/htmlcov-container/
+*.coverage
+coverage.xml
+
+# Editor, agent, credentials and local environment files.
+.idea/
+.vscode/
+.agents/
+.codex/
+.aws/
+.conda/
+conda-meta/
+env/
+venv/
+*.log
+*.pem
+*.key
+.DS_Store
+build/
+dist/
+*.egg-info/
+
+# Local Git handover archives.
+*.bundle
