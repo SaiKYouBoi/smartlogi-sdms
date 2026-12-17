@@ -131,5 +131,28 @@ class ParcelService:
         logger.info("parcel_created id=%s sender_client_id=%s", result.id, sender_id)
         return result
 
+    def assign(
+        self, parcel_id: int, data: ParcelAssignment, actor: CurrentActor,
+    ) -> ParcelRead:
+        require_role(actor, "manager")
+        changed = False
+        with self.repository.session.begin():
+            # Follow SDM-11: courier first, then parcel; never the reverse.
+            courier = self.couriers.get_for_update(data.courier_id)
+            if courier is None:
+                raise NotFoundError("Courier was not found.")
+            parcel = self._require(parcel_id, lock=True)
+            if courier.zone_id != parcel.zone_id:
+                raise ConflictError("The courier does not cover the parcel's zone.")
+            if parcel.courier_id != courier.id:
+                if parcel.status == "delivered":
+                    raise ConflictError("Delivered parcels cannot be reassigned.")
+                parcel.courier_id = courier.id
+                self.repository.flush()
+                changed = True
+            result = to_parcel_read(parcel)
+        if changed:
+            logger.info("parcel_assigned id=%s courier_id=%s", result.id, result.courier_id)
+        return result
 
 
