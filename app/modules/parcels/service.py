@@ -86,8 +86,50 @@ class ParcelService:
             raise ForbiddenError("Personal parcels are for senders and couriers.")
         return self._page(params, scope)
 
+    def create(self, data: ParcelCreate, actor: CurrentActor) -> ParcelRead:
+        require_role(actor, "sender")
+        sender_id = actor.sender_client_id
+        assert sender_id is not None  # Validated by CurrentActor.
+        return self._create_for_sender(data, sender_id)
 
+    def create_for_sender(
+        self, data: ManagerParcelCreate, actor: CurrentActor,
+    ) -> ParcelRead:
+        require_role(actor, "manager")
+        request = ParcelCreate.model_validate(
+            data.model_dump(exclude={"sender_client_id"})
+        )
+        return self._create_for_sender(request, data.sender_client_id)
 
+    def _create_for_sender(self, data: ParcelCreate, sender_id: int) -> ParcelRead:
+        try:
+            with self.repository.session.begin():
+                if not self.repository.has_sender(sender_id):
+                    raise NotFoundError("Sender was not found.")
+                recipient_id = data.recipient_id
+                if data.recipient is not None:
+                    recipient = RecipientRepository(self.repository.session).add(
+                        Recipient(**data.recipient.model_dump())
+                    )
+                    recipient_id = recipient.id
+                assert recipient_id is not None
+                self._validate_destination(recipient_id, data.zone_id)
+                timestamp = datetime.now(timezone.utc)
+                parcel = self.repository.add(Parcel(
+                    **data.model_dump(exclude={"recipient", "recipient_id"}),
+                    recipient_id=recipient_id, sender_client_id=sender_id,
+                    courier_id=None, status="created", creation_date=timestamp,
+                ))
+                self.history.append(
+                    parcel_id=parcel.id, status="created", changed_at=timestamp,
+                )
+                result = to_parcel_read(parcel)
+        except IntegrityError as exc:
+            if is_foreign_key_violation(exc, REFERENCE_CONSTRAINTS):
+                raise ConflictError("A referenced record is no longer available.") from None
+            raise
+        logger.info("parcel_created id=%s sender_client_id=%s", result.id, sender_id)
+        return result
 
 
 
