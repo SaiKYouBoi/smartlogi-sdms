@@ -155,4 +155,46 @@ class ParcelService:
             logger.info("parcel_assigned id=%s courier_id=%s", result.id, result.courier_id)
         return result
 
+    def update(
+        self, parcel_id: int, data: ParcelUpdate, actor: CurrentActor,
+    ) -> ParcelRead:
+        require_role(actor, "manager")
+        changes = data.model_dump(exclude_unset=True)
+        try:
+            with self.repository.session.begin():
+                # Discover the lock set without holding a parcel lock yet.
+                snapshot = self._require(parcel_id)
+                observed_courier_id = snapshot.courier_id
+                courier = None
+                if observed_courier_id is not None:
+                    courier = self.couriers.get_for_update(observed_courier_id)
+                    if courier is None:
+                        raise ConflictError("Assignment changed; reload and retry.")
+                parcel = self._require(parcel_id, lock=True)
+                if parcel.courier_id != observed_courier_id:
+                    raise ConflictError("Assignment changed; reload and retry.")
+                if parcel.status != "created":
+                    raise ConflictError("Parcel details can only be corrected before collection.")
+                recipient_id = changes.get("recipient_id", parcel.recipient_id)
+                zone_id = changes.get("zone_id", parcel.zone_id)
+                self._validate_destination(recipient_id, zone_id)
+                if courier is not None and courier.zone_id != zone_id:
+                    raise ConflictError("The new zone is incompatible with the assigned courier.")
+                for field, value in changes.items():
+                    setattr(parcel, field, value)
+                self.repository.flush()
+                result = to_parcel_read(parcel)
+        except IntegrityError as exc:
+            if is_foreign_key_violation(exc, REFERENCE_CONSTRAINTS):
+                raise ConflictError("A referenced record is no longer available.") from None
+            raise
+        logger.info("parcel_corrected id=%s", result.id)
+        return result
 
+    def delete(self, parcel_id: int, actor: CurrentActor) -> None:
+        require_role(actor, "manager")
+        with self.repository.session.begin():
+            parcel = self._require(parcel_id, lock=True)
+            parcel.deleted_at = datetime.now(timezone.utc)
+            self.repository.flush()
+        logger.info("parcel_deleted id=%s actor=%s", parcel_id, actor.subject)
