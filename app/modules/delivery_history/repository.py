@@ -56,4 +56,20 @@ class HistoryRepository:
             .limit(1)
         )
 
+    def count(self, parcel_id: int) -> int:
+        return self.session.scalar(
+            select(func.count()).select_from(DeliveryHistory)
+            .where(DeliveryHistory.parcel_id == parcel_id)
+        ) or 0
 
+    def list(self, parcel_id: int, params: HistoryListParams) -> list[DeliveryHistory]:
+        descending = params.sort_order == "desc"
+        time_order = (
+            DeliveryHistory.change_date.desc() if descending
+            else DeliveryHistory.change_date.asc()
+        )
+        id_order = DeliveryHistory.id.desc() if descending else DeliveryHistory.id.asc()
+        return list(self.session.scalars(
+            select(DeliveryHistory).where(DeliveryHistory.parcel_id == parcel_id)
+            .order_by(time_order, id_order).offset(params.offset).limit(params.page_size)
+        ))
