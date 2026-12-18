@@ -1,0 +1,43 @@
+from datetime import datetime
+from dataclasses import dataclass
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.delivery_types import ParcelStatus
+from app.modules.delivery_history.models import DeliveryHistory
+from app.modules.delivery_history.schemas import HistoryListParams
+from app.modules.parcels.models import Parcel
+
+
+@dataclass(frozen=True)
+class TrackingSnapshot:
+    status: str
+    destination_city: str
+    last_update_date: datetime | None
+
+
+class HistoryRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def tracking_snapshot(self, parcel_id: int) -> TrackingSnapshot | None:
+        latest_date = (
+            select(DeliveryHistory.change_date)
+            .where(DeliveryHistory.parcel_id == Parcel.id)
+            .order_by(DeliveryHistory.change_date.desc(), DeliveryHistory.id.desc())
+            .limit(1).correlate(Parcel).scalar_subquery()
+        )
+        row = self.session.execute(
+            select(Parcel.status, Parcel.destination_city, latest_date)
+            .where(Parcel.id == parcel_id, Parcel.deleted_at.is_(None))
+        ).one_or_none()
+        if row is None:
+            return None
+        return TrackingSnapshot(
+            status=row[0], destination_city=row[1], last_update_date=row[2],
+        )
+
+
+
+
