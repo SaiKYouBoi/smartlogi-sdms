@@ -52,3 +52,38 @@ class HistoryService:
             raise NotFoundError("Parcel was not found.")
         return to_tracking_read(snapshot)
 
+    def change_status(
+        self, parcel_id: int, data: StatusChange, actor: CurrentActor,
+    ) -> ParcelRead:
+        if actor.role not in {"manager", "courier"}:
+            raise ForbiddenError("This operation is not permitted for your role.")
+        changed = False
+        with self.parcels.session.begin():
+            # A status change needs only a parcel lock; it never locks a courier.
+            parcel = self._require(parcel_id, lock=True)
+            if actor.role == "courier" and parcel.courier_id != actor.courier_id:
+                raise NotFoundError("Parcel was not found.")
+            old_status = parcel.status
+            if data.status != old_status:
+                if data.expected_status != old_status:
+                    raise ConflictError("Parcel status changed; reload before retrying.")
+                if NEXT_STATUS.get(old_status) != data.status:
+                    raise ConflictError("This status transition is not allowed.")
+                latest = self.history.latest(parcel.id)
+                if latest is None or latest.status != old_status:
+                    raise ConflictError("Parcel history is inconsistent; request a review.")
+                timestamp = max(datetime.now(timezone.utc), latest.change_date)
+                parcel.status = data.status
+                self.parcels.flush()
+                self.history.append(
+                    parcel_id=parcel.id, status=data.status,
+                    changed_at=timestamp, comment=data.comment,
+                )
+                changed = True
+            result = to_parcel_read(parcel)
+        if changed:
+            logger.info(
+                "parcel_status_changed id=%s actor=%s role=%s old_status=%s status=%s",
+                result.id, actor.subject, actor.role, old_status, result.status,
+            )
+        return result
