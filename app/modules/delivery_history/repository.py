@@ -38,6 +38,22 @@ class HistoryRepository:
             status=row[0], destination_city=row[1], last_update_date=row[2],
         )
 
+    def append(
+        self, *, parcel_id: int, status: ParcelStatus,
+        changed_at: datetime, comment: str | None = None,
+    ) -> DeliveryHistory:
+        entry = DeliveryHistory(
+            parcel_id=parcel_id, status=status, change_date=changed_at, comment=comment,
+        )
+        self.session.add(entry)
+        self.session.flush()
+        return entry
 
+    def latest(self, parcel_id: int) -> DeliveryHistory | None:
+        return self.session.scalar(
+            select(DeliveryHistory).where(DeliveryHistory.parcel_id == parcel_id)
+            .order_by(DeliveryHistory.change_date.desc(), DeliveryHistory.id.desc())
+            .limit(1)
+        )
 
 
