@@ -32,7 +32,24 @@ def dummy_hash() -> str:
     return hash_password(secrets.token_urlsafe(32))
 
 
+@dataclass(frozen=True)
+class TokenClaims:
+    user_id: int
+    role: Role
 
 
+def create_access_token(user: CurrentUser) -> str:
+    now = datetime.now(timezone.utc)
+    return jwt.encode(
+        {
+            "sub": str(user.id), "role": user.role.value,
+            "iat": now,
+            "exp": now + timedelta(
+                minutes=settings.jwt_access_token_expire_minutes
+            ),
+        },
+        settings.jwt_secret_key.get_secret_value(),
+        algorithm=settings.jwt_algorithm,
+    )
 
 
