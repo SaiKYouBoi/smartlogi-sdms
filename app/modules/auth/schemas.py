@@ -87,9 +87,26 @@ class AccountListParams(PaginationParams):
     sort_by: Literal["id", "email", "creation_date"] = "id"
 
 
+class UserRead(BaseModel):
+    id: int
+    email: str
+    role: Role
+    is_active: bool
+    creation_date: datetime
+    sender_client_id: int | None
+    courier_id: int | None
 
 
+class CurrentUser(UserRead):
+    model_config = ConfigDict(frozen=True)
 
 
+class MeRead(BaseModel):
+    user: UserRead
+    sender_client: SenderClientRead | None = None
+    courier: CourierRead | None = None
 
 
+class TokenRead(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
