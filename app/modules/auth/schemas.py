@@ -65,10 +65,26 @@ class ManagerCreate(InputSchema):
     password: NewPassword
 
 
+class CourierAccountCreate(ManagerCreate):
+    courier_id: RecordId
 
 
+class CourierAccountUpdate(InputSchema):
+    email: Email | None = None
+    password: NewPassword | None = None
+    is_active: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def require_changes(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("Supply at least one account field.")
+        if any(getattr(self, field) is None for field in self.model_fields_set):
+            raise ValueError("Account fields cannot be null.")
+        return self
 
 
+class AccountListParams(PaginationParams):
+    sort_by: Literal["id", "email", "creation_date"] = "id"
 
 
 
