@@ -53,3 +53,21 @@ def create_access_token(user: CurrentUser) -> str:
     )
 
 
+def decode_access_token(token: str) -> TokenClaims:
+    try:
+        data = jwt.decode(
+            token, settings.jwt_secret_key.get_secret_value(),
+            algorithms=[settings.jwt_algorithm],
+            options={"require": ["sub", "role", "exp"]},
+        )
+        subject = data["sub"]
+        if (
+            not isinstance(subject, str) or not subject.isascii()
+            or not subject.isdecimal() or len(subject) > 19
+            or not 0 < int(subject) <= 9223372036854775807
+            or type(data["exp"]) is not int
+        ):
+            raise AuthenticationError()
+        return TokenClaims(user_id=int(subject), role=Role(data["role"]))
+    except (jwt.InvalidTokenError, ValueError, TypeError, KeyError, OverflowError):
+        raise AuthenticationError() from None
