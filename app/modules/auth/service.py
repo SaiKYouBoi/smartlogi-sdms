@@ -91,5 +91,49 @@ class IdentityService:
         return self.require_active(user)
 
 
+class AuthService:
+    def __init__(self, repository: UserRepository) -> None:
+        self.repository = repository
+
+    def register(self, data: RegisterRequest) -> UserRead:
+        encoded = hash_password(data.password.get_secret_value())
+        with account_conflicts(), self.repository.session.begin():
+            sender = SenderClientRepository(self.repository.session).add(
+                SenderClient(**data.model_dump(exclude={"password"}))
+            )
+            user = self.repository.add(User(
+                email=str(data.email), password_hash=encoded,
+                role=Role.CLIENT_EXPEDITEUR, is_active=True,
+                sender_client_id=sender.id, courier_id=None,
+            ))
+            result = to_user_read(user)
+        logger.info("user_registered id=%s", result.id)
+        return result
+
+    def login(self, data: LoginRequest) -> TokenRead:
+        user = IdentityService(self.repository).authenticate_password(data)
+        return TokenRead(access_token=create_access_token(to_current_user(user)))
+
+    def me(self, identity: CurrentUser) -> MeRead:
+        # This is a read-only business session; no nested write transaction.
+        user = IdentityService(self.repository).require_active(
+            self.repository.get(identity.id)
+        )
+        if user.role != identity.role:
+            raise AuthenticationError()
+        sender = (
+            self.repository.get_sender(user.sender_client_id)
+            if user.sender_client_id is not None else None
+        )
+        courier = (
+            self.repository.get_courier(user.courier_id)
+            if user.courier_id is not None else None
+        )
+        return MeRead(
+            user=to_user_read(user),
+            sender_client=to_sender_client_read(sender) if sender else None,
+            courier=to_courier_read(courier) if courier else None,
+        )
+
 
 
