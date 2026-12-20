@@ -151,3 +151,32 @@ class AuthService:
         return result
 
 
+class CourierAccountService:
+    def __init__(self, repository: UserRepository) -> None:
+        self.repository = repository
+
+    def _require(self, user_id: int, *, lock: bool = False) -> User:
+        user = (
+            self.repository.get_for_update(user_id) if lock
+            else self.repository.get(user_id)
+        )
+        if user is None or user.role != Role.LIVREUR:
+            raise NotFoundError("Courier account was not found.")
+        return user
+
+    def create(self, data: CourierAccountCreate) -> UserRead:
+        encoded = hash_password(data.password.get_secret_value())
+        with account_conflicts(), self.repository.session.begin():
+            if self.repository.get_courier(data.courier_id) is None:
+                raise NotFoundError("Courier was not found.")
+            user = self.repository.add(User(
+                email=str(data.email), password_hash=encoded,
+                role=Role.LIVREUR, is_active=True,
+                sender_client_id=None, courier_id=data.courier_id,
+            ))
+            result = to_user_read(user)
+        logger.info("courier_account_created id=%s", result.id)
+        return result
+
+
+
