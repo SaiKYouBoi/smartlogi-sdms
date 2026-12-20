@@ -178,5 +178,31 @@ class CourierAccountService:
         logger.info("courier_account_created id=%s", result.id)
         return result
 
+    def get(self, user_id: int) -> UserRead:
+        return to_user_read(self._require(user_id))
 
+    def list(self, params: AccountListParams) -> Page[UserRead]:
+        total = self.repository.count_couriers()
+        users = self.repository.list_couriers(params)
+        return Page[UserRead](
+            items=[to_user_read(user) for user in users], total=total,
+            page=params.page, page_size=params.page_size,
+        )
 
+    def update(self, user_id: int, data: CourierAccountUpdate) -> UserRead:
+        encoded = (
+            hash_password(data.password.get_secret_value())
+            if data.password is not None else None
+        )
+        with account_conflicts(), self.repository.session.begin():
+            user = self._require(user_id, lock=True)
+            if data.email is not None:
+                user.email = str(data.email)
+            if data.is_active is not None:
+                user.is_active = data.is_active
+            if encoded is not None:
+                user.password_hash = encoded
+            self.repository.flush()
+            result = to_user_read(user)
+        logger.info("courier_account_updated id=%s", result.id)
+        return result
