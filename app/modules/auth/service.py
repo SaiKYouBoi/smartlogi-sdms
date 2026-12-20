@@ -135,5 +135,19 @@ class AuthService:
             courier=to_courier_read(courier) if courier else None,
         )
 
+    def bootstrap_manager(self, data: ManagerCreate) -> UserRead:
+        encoded = hash_password(data.password.get_secret_value())
+        with account_conflicts(), self.repository.session.begin():
+            self.repository.lock_manager_bootstrap()
+            if self.repository.manager_exists():
+                raise ConflictError("A manager already exists.")
+            user = self.repository.add(User(
+                email=str(data.email), password_hash=encoded,
+                role=Role.GESTIONNAIRE, is_active=True,
+                sender_client_id=None, courier_id=None,
+            ))
+            result = to_user_read(user)
+        logger.info("manager_bootstrapped id=%s", result.id)
+        return result
 
 
