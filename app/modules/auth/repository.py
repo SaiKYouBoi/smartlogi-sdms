@@ -40,6 +40,29 @@ class UserRepository:
     def flush(self) -> None:
         self.session.flush()
 
+    def count_couriers(self) -> int:
+        return self.session.scalar(
+            select(func.count()).select_from(User)
+            .where(User.role == Role.LIVREUR)
+        ) or 0
 
+    def list_couriers(self, params: AccountListParams) -> list[User]:
+        column = {
+            "id": User.id, "email": User.email,
+            "creation_date": User.creation_date,
+        }[params.sort_by]
+        ordering = column.desc() if params.sort_order == "desc" else column.asc()
+        return list(self.session.scalars(
+            select(User).where(User.role == Role.LIVREUR)
+            .order_by(ordering, User.id.asc())
+            .offset(params.offset).limit(params.page_size)
+        ))
 
+    def lock_manager_bootstrap(self) -> None:
+        # Fixed application namespace/key; all bootstrap invocations use it.
+        self.session.execute(text("SELECT pg_advisory_xact_lock(8301, 1)"))
 
+    def manager_exists(self) -> bool:
+        return bool(self.session.scalar(select(
+            select(User.id).where(User.role == Role.GESTIONNAIRE).exists()
+        )))
