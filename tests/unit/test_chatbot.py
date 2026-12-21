@@ -203,5 +203,134 @@ class ChatbotClientTests(unittest.IsolatedAsyncioTestCase):
             await self.invoke(handler, enabled=False)
 
 
+class ChatbotApiTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.requests = []
+        self.response = httpx.Response(200, json=completion())
+
+        def provider(request):
+            self.requests.append(request)
+            return self.response
+
+        self.provider_http = RealAsyncClient(transport=httpx.MockTransport(provider))
+        self.enterContext(patch("app.main.ChatbotSettings", return_value=settings()))
+        self.enterContext(patch("app.main.httpx.AsyncClient", return_value=self.provider_http))
+        self.app = create_app()
+        await self.enterAsyncContext(self.app.router.lifespan_context(self.app))
+
+        async def authenticated_actor():
+            return CurrentActor(subject="test-sender", role="sender", sender_client_id=1)
+
+        self.app.dependency_overrides[get_current_actor] = authenticated_actor
+        def authenticated_user():
+            return CurrentUser(
+                id=1, email="sender@example.com", role=Role.CLIENT_EXPEDITEUR,
+                is_active=True, creation_date=datetime.now(timezone.utc),
+                sender_client_id=1, courier_id=None,
+            )
+
+        self.app.dependency_overrides[get_current_user] = authenticated_user
+        self.app.dependency_overrides[get_docs_user] = authenticated_user
+        self.http = await self.enterAsyncContext(RealAsyncClient(
+            transport=httpx.ASGITransport(app=self.app), base_url="http://test",
+        ))
+
+    async def test_full_route_service_client_flow(self):
+        response = await self.http.post(
+            "/api/v1/chatbot/messages", json={"message": "  Explain transit  "},
+            headers={"Authorization": "Bearer application-test-token"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"answer": "In transit means transport is in progress."})
+        self.assertEqual(len(self.requests), 1)
+        request = self.requests[0]
+        self.assertNotIn("authorization", request.headers)
+        self.assertEqual(json.loads(request.content)["messages"], [
+            {"role": "system", "content": SUPPORT_CONTEXT},
+            {"role": "user", "content": "Explain transit"},
+        ])
+
+    async def test_every_authenticated_role_can_use_chat(self):
+        for actor in (
+            CurrentActor(subject="manager", role="manager"),
+            CurrentActor(subject="sender", role="sender", sender_client_id=1),
+            CurrentActor(subject="courier", role="courier", courier_id=1),
+        ):
+            async def authenticated_actor():
+                return actor
+
+            self.app.dependency_overrides[get_current_actor] = authenticated_actor
+            response = await self.http.post("/api/v1/chatbot/messages", json={"message": "Hi"})
+            self.assertEqual(response.status_code, 200)
+
+    async def test_invalid_input_does_not_reach_provider(self):
+        for payload in ({}, {"message": None}, {"message": 7}, {"message": " "},
+                        {"message": "x" * 2001}, {"message": "Hi", "role": "system"}):
+            response = await self.http.post("/api/v1/chatbot/messages", json=payload)
+            self.assertEqual(response.status_code, 422)
+            self.assertEqual(response.json()["error"]["code"], "VALIDATION_ERROR")
+        self.assertEqual(self.requests, [])
+
+    async def test_missing_authentication_returns_401(self):
+        self.app.dependency_overrides.pop(get_current_actor)
+        self.app.dependency_overrides.pop(get_current_user)
+        response = await self.http.post("/api/v1/chatbot/messages", json={"message": "Hi"})
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.headers["www-authenticate"], "Bearer")
+        self.assertEqual(self.requests, [])
+
+    async def test_provider_errors_use_application_envelope(self):
+        self.response = httpx.Response(503, text="private diagnostic")
+        response = await self.http.post("/api/v1/chatbot/messages", json={"message": "Hi"})
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["error"]["code"], "CHATBOT_UNAVAILABLE")
+        self.assertEqual(response.json()["error"]["details"], {})
+        self.assertNotIn("private diagnostic", response.text)
+
+    async def test_unavailable_client_returns_503(self):
+        self.app.state.chatbot_client = None
+        response = await self.http.post("/api/v1/chatbot/messages", json={"message": "Hi"})
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(self.requests, [])
+
+    async def test_openapi_and_existing_routes_remain_available(self):
+        response = await self.http.get("/openapi.json")
+        paths = response.json()["paths"]
+        self.assertIn("/api/v1/chatbot/messages", paths)
+        self.assertIn("/api/v1/parcels", paths)
+        self.assertIn("/public/colis/{id}/statut", paths)
+        self.assertIn("/health", paths)
+        self.assertEqual(self.requests, [])
 
 
+class ChatbotLifespanTests(unittest.IsolatedAsyncioTestCase):
+    async def test_client_cleanup_including_exceptional_shutdown(self):
+        for fail in (False, True):
+            application = FastAPI()
+            http = RealAsyncClient()
+            with patch("app.main.ChatbotSettings", return_value=settings()), \
+                 patch("app.main.httpx.AsyncClient", return_value=http) as factory, \
+                 patch("app.main.engine.dispose") as dispose:
+                try:
+                    async with lifespan(application):
+                        self.assertIs(application.state.chatbot_client.http, http)
+                        self.assertFalse(http.is_closed)
+                        if fail:
+                            raise RuntimeError("test shutdown")
+                except RuntimeError:
+                    self.assertTrue(fail)
+                self.assertTrue(http.is_closed)
+                self.assertIsNone(application.state.chatbot_client)
+                dispose.assert_called_once()
+                factory.assert_called_once()
+                self.assertFalse(factory.call_args.kwargs["follow_redirects"])
+
+    async def test_disabled_chat_does_not_create_http_client(self):
+        application = FastAPI()
+        with patch("app.main.ChatbotSettings", return_value=settings(enabled=False)), \
+             patch("app.main.httpx.AsyncClient") as factory, \
+             patch("app.main.engine.dispose") as dispose:
+            async with lifespan(application):
+                self.assertIsNone(application.state.chatbot_client)
+            factory.assert_not_called()
+            dispose.assert_called_once()
