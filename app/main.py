@@ -49,5 +49,39 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         engine.dispose()
 
 
+def create_app() -> FastAPI:
+    configure_logging()
+    application = FastAPI(
+        title=settings.app_name,
+        version=settings.app_version,
+        description="Parcel delivery management for SmartLogi.",
+        lifespan=lifespan,
+        docs_url=None, redoc_url=None, openapi_url=None,
+    )
+    register_exception_handlers(application)
+
+    @application.get("/health", tags=["Health"],
+                     dependencies=[Depends(get_current_user)])
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    application.include_router(api_router)
+    application.include_router(auth_router)
+    application.include_router(tracking_router)
+
+    @application.get("/openapi.json", include_in_schema=False,
+                     dependencies=[Depends(get_docs_user)])
+    def protected_openapi() -> dict:
+        return application.openapi()
+
+    @application.get("/docs", include_in_schema=False,
+                     dependencies=[Depends(get_docs_user)])
+    def protected_docs() -> HTMLResponse:
+        return get_swagger_ui_html(
+            openapi_url="/openapi.json", title=f"{settings.app_name} — API docs",
+        )
+
+    return application
 
 
+app = create_app()
