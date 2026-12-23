@@ -103,8 +103,48 @@ class ModelTests(unittest.TestCase):
             for priority in ["low", "normal", "high"]:
                 connection.execute(update(Parcel).values(priority=priority))
 
+    def test_history_defaults_and_order(self):
+        self.create_parcel()
+        timestamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        with Session(self.engine) as session, session.begin():
+            session.add_all([
+                DeliveryHistory(id=2, parcel_id=1, status="collected", change_date=timestamp),
+                DeliveryHistory(id=1, parcel_id=1, status="created", change_date=timestamp),
+                DeliveryHistory(id=3, parcel_id=1, status="in stock"),
+            ])
+        with Session(self.engine) as session:
+            parcel = session.get(Parcel, 1)
+            self.assertEqual([entry.id for entry in parcel.history], [1, 2, 3])
+            self.assertTrue(all(entry.parcel is parcel for entry in parcel.history))
+            self.assertIsNone(parcel.history[-1].comment)
+            self.assertIsNotNone(parcel.history[-1].change_date)
 
+    def test_invalid_history_is_rejected(self):
+        self.create_parcel()
+        for values in [{"status": "unknown"}, {"parcel_id": 999}]:
+            with self.subTest(values=values), self.assertRaises(IntegrityError):
+                with self.engine.begin() as connection:
+                    connection.execute(insert(DeliveryHistory).values(
+                        **(dict(id=1, parcel_id=1, status="created") | values)
+                    ))
 
+    def test_deletion_preserves_referenced_records_and_history(self):
+        self.create_parcel()
+        with self.engine.begin() as connection:
+            connection.execute(update(Parcel).values(courier_id=1))
+            connection.execute(insert(DeliveryHistory).values(id=1, parcel_id=1, status="created"))
+        for model in [Zone, SenderClient, Recipient, Courier, Parcel]:
+            for load_children in [False, True]:
+                with self.subTest(model=model.__name__, loaded=load_children):
+                    with self.assertRaises(IntegrityError):
+                        with Session(self.engine) as session, session.begin():
+                            record = session.get(model, 1)
+                            if load_children:
+                                list(record.history if model is Parcel else record.parcels)
+                            session.delete(record)
+        with Session(self.engine) as session:
+            self.assertEqual(len(session.scalars(select(DeliveryHistory)).all()), 1)
+            self.assertIsNotNone(session.get(Parcel, 1))
 
 
 if __name__ == "__main__":
