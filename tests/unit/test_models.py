@@ -84,7 +84,24 @@ class ModelTests(unittest.TestCase):
             self.assertIs(parcel.courier.zone, parcel.zone)
             self.assertEqual(parcel.zone.postal_code, "02000")
 
+    def test_invalid_parcel_values_are_rejected(self):
+        for values in [
+            {"weight": 0}, {"weight": -1}, {"status": "unknown"},
+            {"priority": "urgent"}, {"sender_client_id": 999},
+            {"recipient_id": 999}, {"zone_id": 999}, {"courier_id": 999},
+            {"sender_client_id": None}, {"recipient_id": None}, {"zone_id": None},
+        ]:
+            with self.subTest(values=values), self.assertRaises(IntegrityError):
+                with self.engine.begin() as connection:
+                    connection.execute(insert(Parcel).values(**self.parcel_values(**values)))
 
+    def test_documented_statuses_and_priorities_are_accepted(self):
+        self.create_parcel()
+        with self.engine.begin() as connection:
+            for status in ["created", "collected", "in stock", "in transit", "delivered"]:
+                connection.execute(update(Parcel).values(status=status))
+            for priority in ["low", "normal", "high"]:
+                connection.execute(update(Parcel).values(priority=priority))
 
 
 
