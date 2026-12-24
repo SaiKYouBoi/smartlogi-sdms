@@ -168,5 +168,19 @@ def test_forbidden_or_stale_transition(services, expected, status):
     service.history.append.assert_not_called()
 
 
+def test_status_requires_ownership_and_consistent_history(services):
+    _, service = services
+    change = StatusChange(expected_status="created", status="collected")
+    with pytest.raises(ForbiddenError):
+        service.change_status(1, change, SENDER)
+    service.parcels.get_for_update.return_value.courier_id = 99
+    with pytest.raises(NotFoundError):
+        service.change_status(1, change, COURIER)
+    service.history.latest.return_value = None
+    with pytest.raises(ConflictError):
+        service.change_status(1, change, MANAGER)
+    service.parcels.get_for_update.return_value = None
+    with pytest.raises(NotFoundError):
+        service.change_status(1, change, MANAGER)
 
 
