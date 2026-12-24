@@ -70,6 +70,17 @@ def test_atomic_creation_and_authenticated_owner(services):
     assert exit_call.args[0] is RuntimeError  # Transaction exits with failure -> rollback.
 
 
+def test_manager_creation_and_missing_references(services):
+    service, _ = services
+    service.repository.add.return_value = make_parcel()
+    service.create_for_sender(ManagerParcelCreate(**request().model_dump(), sender_client_id=10), MANAGER)
+    for method in ("has_sender", "has_recipient", "has_zone"):
+        getattr(service.repository, method).return_value = False
+        with pytest.raises(NotFoundError):
+            service.create(request(), SENDER)
+        getattr(service.repository, method).return_value = True
+    with pytest.raises(ForbiddenError):
+        service.create(request(), MANAGER)
 
 
 
