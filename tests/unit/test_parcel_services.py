@@ -128,6 +128,18 @@ def test_assignment_and_validation(services):
         service.assign(1, data, MANAGER)
 
 
+def test_update_and_archive(services):
+    service, _ = services
+    assert service.update(1, ParcelUpdate(description="Corrected"), MANAGER).description == "Corrected"
+    with pytest.raises(ConflictError):
+        service.update(1, ParcelUpdate(zone_id=99), MANAGER)
+    service.repository.get_for_update.return_value.status = "collected"
+    with pytest.raises(ConflictError):
+        service.update(1, ParcelUpdate(weight="1"), MANAGER)
+    service.delete(1, MANAGER)
+    assert service.repository.get_for_update.return_value.deleted_at is not None
+    with pytest.raises(ForbiddenError):
+        service.delete(1, SENDER)
 
 
 
