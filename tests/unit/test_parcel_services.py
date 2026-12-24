@@ -112,6 +112,20 @@ def test_list_scopes(services):
         service.list_all(params, SENDER)
 
 
+def test_assignment_and_validation(services):
+    service, _ = services
+    data = ParcelAssignment(courier_id=20)
+    service.repository.get_for_update.return_value.courier_id = None
+    assert service.assign(1, data, MANAGER).courier_id == 20
+    service.repository.flush.assert_called_once()
+    service.assign(1, data, MANAGER)
+    service.repository.flush.assert_called_once()  # Retry does not change anything.
+    service.couriers.get_for_update.return_value.zone_id = 99
+    with pytest.raises(ConflictError):
+        service.assign(1, data, MANAGER)
+    service.couriers.get_for_update.return_value = None
+    with pytest.raises(NotFoundError):
+        service.assign(1, data, MANAGER)
 
 
 
