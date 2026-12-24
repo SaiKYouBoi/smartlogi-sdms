@@ -1,0 +1,88 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+from unittest.mock import MagicMock
+
+import pytest
+
+from app.core.actors import CurrentActor
+from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
+from app.modules.couriers.models import Courier
+from app.modules.delivery_history.models import DeliveryHistory
+from app.modules.delivery_history.repository import TrackingSnapshot
+from app.modules.delivery_history.schemas import HistoryListParams, StatusChange
+from app.modules.delivery_history.service import HistoryService
+from app.modules.parcels.models import Parcel
+from app.modules.parcels.schemas import (
+    ManagerParcelCreate, ParcelAssignment, ParcelCreate, ParcelListParams, ParcelUpdate,
+)
+from app.modules.parcels.service import ParcelService
+
+NOW = datetime.now(timezone.utc)
+MANAGER = CurrentActor(subject="1", role="manager")
+SENDER = CurrentActor(subject="2", role="sender", sender_client_id=10)
+COURIER = CurrentActor(subject="3", role="courier", courier_id=20)
+
+
+def make_parcel(**changes):
+    return Parcel(**(dict(
+        id=1, description="Books", weight=Decimal("2.5"), priority="high",
+        destination_city="Casablanca", status="created", creation_date=NOW,
+        sender_client_id=10, recipient_id=30, zone_id=40, courier_id=20,
+    ) | changes))
+
+
+@pytest.fixture
+def services():
+    repository, couriers, history = MagicMock(), MagicMock(), MagicMock()
+    parcel = make_parcel()
+    repository.get.return_value = parcel
+    repository.get_for_update.return_value = parcel
+    repository.get_including_deleted.return_value = parcel
+    couriers.get_for_update.return_value = Courier(id=20, zone_id=40)
+    history.latest.return_value = DeliveryHistory(
+        id=1, parcel_id=1, status="created", change_date=NOW, comment=None,
+    )
+    return ParcelService(repository, couriers, history), HistoryService(history, repository)
+
+
+def request():
+    return ParcelCreate(description="Books", weight="2.5", destination_city="Casablanca",
+                        recipient_id=30, zone_id=40)
+
+
+def test_atomic_creation_and_authenticated_owner(services):
+    service, _ = services
+    def add(parcel):
+        parcel.id = 1
+        return parcel
+    service.repository.add.side_effect = add
+    created = service.create(request(), SENDER)
+    assert created.sender_client_id == 10
+    assert created.status == "created"
+    service.repository.session.begin.assert_called_once()
+    service.history.append.assert_called_once_with(
+        parcel_id=1, status="created", changed_at=created.creation_date,
+    )
+    service.history.append.side_effect = RuntimeError("history failed")
+    with pytest.raises(RuntimeError):
+        service.create(request(), SENDER)
+    exit_call = service.repository.session.begin.return_value.__exit__.call_args
+    assert exit_call.args[0] is RuntimeError  # Transaction exits with failure -> rollback.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
