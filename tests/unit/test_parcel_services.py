@@ -96,6 +96,20 @@ def test_get_ownership(services, actor):
         service.get(1, actor)
 
 
+def test_list_scopes(services):
+    service, _ = services
+    service.repository.count.return_value = 1
+    service.repository.list.return_value = [make_parcel()]
+    params = ParcelListParams()
+    assert service.list_all(params, MANAGER).total == 1
+    assert service.repository.list.call_args.args[1] is None
+    for actor, column in ((SENDER, "sender_client_id"), (COURIER, "courier_id")):
+        assert service.list_mine(params, actor).items[0].id == 1
+        assert column in str(service.repository.list.call_args.args[1])
+    with pytest.raises(ForbiddenError):
+        service.list_mine(params, MANAGER)
+    with pytest.raises(ForbiddenError):
+        service.list_all(params, SENDER)
 
 
 
