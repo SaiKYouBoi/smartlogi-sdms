@@ -142,6 +142,20 @@ def test_update_and_archive(services):
         service.delete(1, SENDER)
 
 
+@pytest.mark.parametrize("old,new", [
+    ("created", "collected"), ("collected", "in stock"),
+    ("in stock", "in transit"), ("in transit", "delivered"),
+])
+def test_allowed_status_transitions(services, old, new):
+    parcel_service, service = services
+    parcel_service.repository.get_for_update.return_value.status = old
+    service.history.latest.return_value.status = old
+    response = service.change_status(1, StatusChange(expected_status=old, status=new, comment="Done"), COURIER)
+    assert response.status == new
+    assert service.history.append.call_args.kwargs["comment"] == "Done"
+    assert service.history.append.call_args.kwargs["changed_at"] >= NOW
+    service.change_status(1, StatusChange(expected_status=old, status=new), COURIER)
+    service.history.append.assert_called_once()
 
 
 
