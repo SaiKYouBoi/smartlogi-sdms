@@ -158,6 +158,14 @@ def test_allowed_status_transitions(services, old, new):
     service.history.append.assert_called_once()
 
 
+@pytest.mark.parametrize("expected,status", [
+    ("created", "delivered"), ("collected", "in stock"),
+])
+def test_forbidden_or_stale_transition(services, expected, status):
+    _, service = services
+    with pytest.raises(ConflictError):
+        service.change_status(1, StatusChange(expected_status=expected, status=status), COURIER)
+    service.history.append.assert_not_called()
 
 
 
