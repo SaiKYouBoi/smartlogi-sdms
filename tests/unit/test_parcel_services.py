@@ -184,3 +184,16 @@ def test_status_requires_ownership_and_consistent_history(services):
         service.change_status(1, change, MANAGER)
 
 
+def test_history_and_public_mapping(services):
+    _, service = services
+    service.history.count.return_value = 1
+    service.history.list.return_value = [service.history.latest.return_value]
+    assert service.list_history(1, HistoryListParams(), MANAGER).total == 1
+    service.history.tracking_snapshot.return_value = TrackingSnapshot("created", "Casablanca", NOW)
+    assert set(service.track(1).model_dump()) == {"status", "destination_city", "last_update_date"}
+    service.history.tracking_snapshot.return_value = None
+    with pytest.raises(NotFoundError):
+        service.track(1)
+    service.parcels.get_including_deleted.return_value = None
+    with pytest.raises(NotFoundError):
+        service.list_history(1, HistoryListParams(), MANAGER)
