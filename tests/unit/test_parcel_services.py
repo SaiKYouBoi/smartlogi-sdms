@@ -83,6 +83,17 @@ def test_manager_creation_and_missing_references(services):
         service.create(request(), MANAGER)
 
 
+@pytest.mark.parametrize("actor", [MANAGER, SENDER, COURIER])
+def test_get_ownership(services, actor):
+    service, _ = services
+    assert service.get(1, actor).id == 1
+    service.repository.get.return_value = make_parcel(sender_client_id=99, courier_id=99)
+    if actor != MANAGER:
+        with pytest.raises(NotFoundError):
+            service.get(1, actor)
+    service.repository.get.return_value = None
+    with pytest.raises(NotFoundError):
+        service.get(1, actor)
 
 
 
