@@ -61,5 +61,23 @@ def test_rejects_incorrect_signature_and_malformed_token():
             decode_access_token(value)
 
 
+@pytest.mark.parametrize("changes", [
+    {"is_active": False}, {"role": "unknown"},
+    {"sender_client_id": None}, {"courier_id": 3},
+    {"role": Role.GESTIONNAIRE},
+    {"role": Role.LIVREUR, "sender_client_id": None, "courier_id": None},
+])
+def test_inactive_or_invalid_identity(changes):
+    with pytest.raises(AuthenticationError):
+        IdentityService(MagicMock()).require_active(user(**changes))
 
 
+def test_token_identity_must_still_match_account():
+    repository = MagicMock()
+    repository.get.return_value = user(role=Role.GESTIONNAIRE, sender_client_id=None)
+    token = create_access_token(to_current_user(user()))
+    with pytest.raises(AuthenticationError):
+        IdentityService(repository).authenticate_token(token)
+    repository.get.return_value = None
+    with pytest.raises(AuthenticationError):
+        IdentityService(repository).authenticate_token(token)
