@@ -45,5 +45,21 @@ def test_courier_account_missing_profile_and_wrong_role():
         service.update(1, CourierAccountUpdate(is_active=False))
 
 
+@pytest.mark.parametrize("state,constraint", [
+    ("23505", "uq_users_email_normalized"),
+    ("23505", "uq_users_sender_client_id"),
+    ("23505", "uq_users_courier_id"),
+    ("23503", "fk_users_sender_client_id_sender_clients"),
+    ("23503", "fk_users_courier_id_couriers"),
+])
+def test_account_constraint_errors_are_conflicts(state, constraint):
+    original = Exception("private database details")
+    original.sqlstate = state
+    original.diag = SimpleNamespace(constraint_name=constraint)
+    with pytest.raises(ConflictError), account_conflicts():
+        raise IntegrityError("statement", {}, original)
 
 
+def test_unknown_database_errors_are_not_hidden():
+    with pytest.raises(IntegrityError), account_conflicts():
+        raise IntegrityError("statement", {}, Exception("unknown"))
