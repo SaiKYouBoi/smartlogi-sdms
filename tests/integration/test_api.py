@@ -82,8 +82,44 @@ def test_lifecycle_ownership_and_public_tracking(client, setup):
                       json={"courier_id": setup["couriers"][1][0]["id"]}).status_code == 409
 
 
+def test_filters_sorting_and_pagination(client, setup):
+    first = create_parcel(client, setup)
+    second = create_parcel(client, setup)
+    create_parcel(client, setup, priority="low", destination_city="Rabat")
+    params = dict(status="created", priority="high", zone_id=setup["zones"][0]["id"],
+                  destination_city="casablanca", q="Books", sort_by="id", sort_order="desc", page_size=1)
+    page = client.get("/api/v1/parcels", headers=setup["manager"], params=params).json()
+    assert page["total"] == 2
+    assert page["items"][0]["id"] == second["id"]
+    page = client.get("/api/v1/parcels", headers=setup["manager"], params=params | {"page": 2}).json()
+    assert page["items"][0]["id"] == first["id"]
+    for params in ({"page": 0}, {"page_size": 101}, {"sort_by": "unknown"}, {"status": "lost"}):
+        assert client.get("/api/v1/parcels", headers=setup["manager"], params=params).status_code == 422
 
 
+def test_assignment_corrections_and_archive(client, setup, sessions):
+    parcel = create_parcel(client, setup)
+    path = f'/api/v1/parcels/{parcel["id"]}'
+    manager = setup["manager"]
+    courier = setup["couriers"][0][0]
+    assert client.patch(path, headers=manager, json={"zone_id": setup["zones"][1]["id"]}).status_code == 200
+    assert client.put(path + "/assignment", headers=manager, json={"courier_id": courier["id"]}).status_code == 409
+    assert client.patch(path, headers=manager, json={"zone_id": courier["zone_id"]}).status_code == 200
+    assert client.put(path + "/assignment", headers=manager, json={"courier_id": courier["id"]}).status_code == 200
+    assert client.patch(path, headers=manager, json={"zone_id": setup["zones"][1]["id"]}).status_code == 409
+    assert client.patch(f'/api/v1/couriers/{courier["id"]}', headers=manager,
+                        json={"zone_id": setup["zones"][1]["id"]}).status_code == 409
+    assert client.delete(path, headers=setup["senders"][0][1]).status_code == 403
+    assert client.delete(path, headers=manager).status_code == 204
+    assert client.get(path, headers=manager).status_code == 404
+    assert client.get(f'/public/colis/{parcel["id"]}/statut').status_code == 404
+    assert client.get("/api/v1/parcels", headers=manager).json()["total"] == 0
+    assert client.get(path + "/history", headers=manager).json()["total"] == 1
+    assert client.patch(path + "/status", headers=manager,
+                        json={"expected_status": "created", "status": "collected"}).status_code == 404
+    with sessions() as session:
+        assert session.get(Parcel, parcel["id"]).deleted_at is not None
+        assert session.scalar(select(func.count()).select_from(DeliveryHistory)) == 1
 
 
 
