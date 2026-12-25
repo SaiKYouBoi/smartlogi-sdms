@@ -36,6 +36,50 @@ def test_registration_login_and_rbac(client, manager):
     assert client.get("/openapi.json", auth=("sender@example.com", PASSWORD)).status_code == 200
 
 
+def test_lifecycle_ownership_and_public_tracking(client, setup):
+    parcel = create_parcel(client, setup)
+    other = create_parcel(client, setup, sender=1)
+    path = f'/api/v1/parcels/{parcel["id"]}'
+    sender_headers = setup["senders"][0][1]
+    manager = setup["manager"]
+    courier, courier_headers, _ = setup["couriers"][0]
+    other_headers = setup["couriers"][1][1]
+    assert client.get(path, headers=setup["senders"][1][1]).status_code == 404
+    assert client.get(path, headers=courier_headers).status_code == 404
+    assert client.patch(path + "/status", headers=sender_headers,
+                        json={"expected_status": "created", "status": "collected"}).status_code == 403
+    for index in range(2):
+        mine = client.get("/api/v1/me/parcels", headers=setup["senders"][index][1]).json()
+        assert [p["id"] for p in mine["items"]] == [parcel["id"] if index == 0 else other["id"]]
+    assert client.put(path + "/assignment", headers=manager,
+                      json={"courier_id": courier["id"]}).status_code == 200
+    assert client.get(path, headers=other_headers).status_code == 404
+    assert client.get("/api/v1/me/parcels", headers=other_headers).json()["total"] == 0
+    assert client.get("/api/v1/me/parcels", headers=courier_headers).json()["total"] == 1
+    assert client.patch(path + "/status", headers=other_headers,
+                        json={"expected_status": "created", "status": "collected"}).status_code == 404
+    assert client.patch(path + "/status", headers=courier_headers,
+                        json={"expected_status": "created", "status": "delivered"}).status_code == 409
+    previous = "created"
+    for status in ("collected", "in stock", "in transit", "delivered"):
+        change = {"expected_status": previous, "status": status, "comment": "Internal comment"}
+        response = client.patch(path + "/status", headers=courier_headers, json=change)
+        assert response.status_code == 200, response.text
+        # Retrying a successful request is idempotent; no duplicate history entry.
+        assert client.patch(path + "/status", headers=courier_headers, json=change).status_code == 200
+        previous = status
+    history = client.get(path + "/history", headers=manager).json()
+    assert history["total"] == 5
+    assert [entry["status"] for entry in history["items"]] == ["created", "collected", "in stock", "in transit", "delivered"]
+    public = client.get(f'/public/colis/{parcel["id"]}/statut')
+    assert public.status_code == 200
+    assert set(public.json()) == {"status", "last_update_date", "destination_city"}
+    assert public.json()["last_update_date"] == history["items"][-1]["change_date"]
+    assert "Internal comment" not in public.text
+    assert client.get(path + "/history", headers=sender_headers).status_code == 403
+    assert client.patch(path, headers=manager, json={"description": "Correction"}).status_code == 409
+    assert client.put(path + "/assignment", headers=manager,
+                      json={"courier_id": setup["couriers"][1][0]["id"]}).status_code == 409
 
 
 
