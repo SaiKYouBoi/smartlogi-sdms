@@ -40,8 +40,25 @@ def test_valid_token_and_explicit_user_mapping():
     }
 
 
+@pytest.mark.parametrize("changes", [
+    {"exp": datetime.now(timezone.utc) - timedelta(seconds=1)},
+    {"sub": "invalid"}, {"sub": "0"}, {"sub": "9223372036854775808"},
+    {"role": "ADMIN"}, {"exp": "9999999999"},
+])
+def test_invalid_claims_and_expiration(changes):
+    claims = dict(sub="1", role=Role.GESTIONNAIRE.value,
+                  exp=datetime.now(timezone.utc) + timedelta(minutes=5)) | changes
+    token = jwt.encode(claims, settings.jwt_secret_key.get_secret_value(), algorithm="HS256")
+    with pytest.raises(AuthenticationError):
+        decode_access_token(token)
 
 
+def test_rejects_incorrect_signature_and_malformed_token():
+    token = jwt.encode(dict(sub="1", role="GESTIONNAIRE", exp=9999999999),
+                       "a-different-test-key-of-at-least-32-bytes", algorithm="HS256")
+    for value in (token, "not-a-token", ""):
+        with pytest.raises(AuthenticationError):
+            decode_access_token(value)
 
 
 
