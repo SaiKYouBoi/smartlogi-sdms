@@ -122,5 +122,49 @@ def test_assignment_corrections_and_archive(client, setup, sessions):
         assert session.scalar(select(func.count()).select_from(DeliveryHistory)) == 1
 
 
+def test_inline_recipient_and_atomic_rollback(client, setup, sessions, monkeypatch):
+    request = parcel_request(setup)
+    request.pop("recipient_id")
+    request["recipient"] = contact("new@example.com")
+    headers = setup["senders"][0][1]
+    result = client.post("/api/v1/parcels", headers=headers, json=request)
+    assert result.status_code == 201, result.text
+    assert result.json()["sender_client_id"] == setup["senders"][0][0]["sender_client_id"]
+    assert client.post("/api/v1/parcels", headers=headers,
+                       json=request | {"sender_client_id": setup["senders"][1][0]["sender_client_id"]}).status_code == 422
+    with sessions() as session:
+        counts = [session.scalar(select(func.count()).select_from(model))
+                  for model in (Parcel, Recipient, DeliveryHistory)]
+
+    def fail_history(*args, **kwargs):
+        raise RuntimeError("Simulated history failure")
+
+    monkeypatch.setattr(HistoryRepository, "append", fail_history)
+    with pytest.raises(RuntimeError, match="Simulated history failure"):
+        client.post("/api/v1/parcels", headers=headers, json=request)
+    with sessions() as session:
+        assert [session.scalar(select(func.count()).select_from(model))
+                for model in (Parcel, Recipient, DeliveryHistory)] == counts
+    path = f'/api/v1/parcels/{result.json()["id"]}/status'
+    with pytest.raises(RuntimeError, match="Simulated history failure"):
+        client.patch(path, headers=setup["manager"], json={"expected_status": "created", "status": "collected"})
+    with sessions() as session:
+        assert session.get(Parcel, result.json()["id"]).status == "created"
 
 
+def test_courier_account_management(client, setup):
+    manager = setup["manager"]
+    courier, headers, account = setup["couriers"][0]
+    path = f'/api/v1/courier-accounts/{account["id"]}'
+    assert client.get(path, headers=manager).status_code == 200
+    assert client.get("/api/v1/courier-accounts", headers=manager).json()["total"] == 2
+    assert client.get(path, headers=headers).status_code == 403
+    assert client.patch(path, headers=manager, json={"is_active": False}).status_code == 200
+    assert client.get("/auth/me", headers=headers).status_code == 401
+    assert client.post("/auth/login", json={"email": account["email"], "password": PASSWORD}).status_code == 401
+    assert client.patch(path, headers=manager, json={"is_active": True, "password": PASSWORD}).status_code == 200
+    assert client.get("/auth/me", headers=login(client, account["email"])).json()["courier"]["id"] == courier["id"]
+    assert client.post("/api/v1/courier-accounts", headers=manager, json={
+        "email": "duplicate@example.com", "password": PASSWORD, "courier_id": courier["id"],
+    }).status_code == 409
+    assert client.delete(f'/api/v1/couriers/{courier["id"]}', headers=manager).status_code == 409
