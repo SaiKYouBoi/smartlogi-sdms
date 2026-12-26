@@ -1,0 +1,67 @@
+erDiagram
+    %% Based on project.md, section 5. Data types are proposed, not specified.
+    %% courier_id is nullable until a logistics manager assigns the parcel.
+    %% Each parcel creation and status change must append a DeliveryHistory row.
+    %% Courier assignment must match the parcel's delivery zone.
+
+    SenderClient ||--o{ Parcel : sends
+    Recipient ||--o{ Parcel : receives
+    Zone ||--o{ Courier : covers
+    Zone ||--o{ Parcel : contains
+    Courier |o--o{ Parcel : delivers
+    Parcel ||--|{ DeliveryHistory : records
+
+    SenderClient {
+        bigint id PK
+        text last_name
+        text first_name
+        text email
+        text phone
+        text address
+    }
+
+    Recipient {
+        bigint id PK
+        text last_name
+        text first_name
+        text email
+        text phone
+        text address
+    }
+
+    Courier {
+        bigint id PK
+        text last_name
+        text first_name
+        text phone
+        text vehicle
+        bigint zone_id FK
+    }
+
+    Zone {
+        bigint id PK
+        text name
+        text postal_code
+    }
+
+    Parcel {
+        bigint id PK
+        text description
+        numeric weight
+        text status "created, collected, in stock, in transit, delivered"
+        text priority "low, normal, high"
+        text destination_city
+        bigint courier_id FK "Nullable until assigned"
+        bigint sender_client_id FK
+        bigint recipient_id FK
+        bigint zone_id FK
+        timestamptz creation_date
+    }
+
+    DeliveryHistory {
+        bigint id PK
+        bigint parcel_id FK
+        text status "created, collected, in stock, in transit, delivered"
+        timestamptz change_date
+        text comment
+    }
