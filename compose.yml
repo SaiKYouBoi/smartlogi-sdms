@@ -32,6 +32,55 @@ services:
       retries: 10
       start_period: 10s
 
+  vllm:
+    image: ${VLLM_IMAGE:-vllm/vllm-openai-cpu:latest-x86_64}
+    profiles: [chatbot]
+    shm_size: 2gb
+    environment:
+      VLLM_CPU_KVCACHE_SPACE: ${VLLM_CPU_KVCACHE_SPACE:-1}
+      VLLM_CPU_OMP_THREADS_BIND: nobind
+      OMP_NUM_THREADS: ${VLLM_CPU_THREADS:-3}
+      HF_HUB_OFFLINE: "1"
+    ports:
+      - "127.0.0.1:${VLLM_PORT:-8001}:8000"
+    volumes:
+      - type: bind
+        source: ${VLLM_MODEL_PATH:-../chatbot-llm/outputs/final-model-qlora}
+        target: /model
+        read_only: true
+        bind:
+          create_host_path: false
+    command:
+      - /model
+      - --served-model-name
+      - support-chatbot
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --dtype
+      - bfloat16
+      - --max-model-len
+      - "4096"
+      - --max-num-seqs
+      - "1"
+      # Bound prefill work and avoid expensive torch.compile startup on CPU.
+      - --max-num-batched-tokens
+      - "256"
+      - --enforce-eager
+      - --generation-config
+      - vllm
+      - --disable-log-requests
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).close()"
+      interval: 15s
+      timeout: 10s
+      retries: 6
+      start_period: 10m
 
 volumes:
   pgdata:
